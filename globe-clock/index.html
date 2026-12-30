@@ -429,6 +429,11 @@
     visibleDots = vis;
 
     const placed = vis.map(v => ({ x: v.x - 4 * s, y: v.y - 4 * s, w: 8 * s, h: 8 * s, dot: v }));
+    // Keep labels clear of the on-screen text panels (your time, and the controls hint).
+    for (const el of document.querySelectorAll(".hud, .hint")) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) placed.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+    }
     const order = vis.slice().sort((a, b) => (b.c.home - a.c.home) || (b.depth - a.depth));
     const chipH = 30 * s, padX = 6 * s, gap = 7 * s;
     const nameFont = `600 ${8.6 * s}px ${FONT}`, timeFont = `700 ${13.5 * s}px ${FONT}`;

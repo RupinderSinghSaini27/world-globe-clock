@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Globe Clock</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='%231d3360' stroke='%237dd3fc' stroke-width='6'/><ellipse cx='50' cy='50' rx='20' ry='44' fill='none' stroke='%237dd3fc' stroke-width='4'/><path d='M8 50h84M14 30h72M14 70h72' stroke='%237dd3fc' stroke-width='4' fill='none'/></svg>">
+<style>
+  :root {
+    --text: #f1f5fb;
+    --muted: #8b98b0;
+    --accent: #7dd3fc;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #04060d;
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; touch-action: none; }
+  canvas.dragging { cursor: grabbing; }
+  .hud {
+    position: fixed;
+    left: clamp(14px, 2.2vw, 40px);
+    bottom: clamp(14px, 2.6vh, 40px);
+    pointer-events: none;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  }
+  .hud .title { font-size: clamp(10px, 1.1vmin + 4px, 15px); letter-spacing: 0.24em; font-weight: 600; color: var(--muted); }
+  .hud .time { font-size: clamp(28px, 4.4vmin + 6px, 64px); font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .hud .date { font-size: clamp(11px, 1.2vmin + 5px, 17px); color: var(--muted); }
+  .legend { display: flex; gap: 0.9em; margin-top: 0.5em; font-size: clamp(10px, 1vmin + 4px, 14px); color: var(--muted); }
+  .legend i { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 50%; margin-right: 0.35em; vertical-align: 0.05em; }
+  .hint {
+    position: fixed;
+    right: clamp(14px, 2.2vw, 40px);
+    bottom: clamp(14px, 2.6vh, 40px);
+    text-align: right;
+    font-size: clamp(10px, 1vmin + 4px, 14px);
+    color: var(--muted);
+    pointer-events: none;
+    line-height: 1.7;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  }
+  .hint b { color: #c3cbdb; font-weight: 600; }
+  .tip {
+    position: fixed;
+    pointer-events: none;
+    padding: 0.35em 0.65em;
+    background: rgba(11, 17, 30, 0.94);
+    border: 1px solid #2b3852;
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--text);
+    white-space: nowrap;
+    transform: translate(14px, 14px);
+    display: none;
+  }
+  .tip small { color: var(--muted); }
+  @media (max-width: 640px) { .hint { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="globe"></canvas>
+
+<div class="hud">
+  <div class="title">GLOBE CLOCK</div>
+  <div class="time" id="localTime"></div>
+  <div class="date" id="localDate"></div>
+  <div class="legend">
+    <span><i style="background:#fbbf24"></i>Day</span>
+    <span><i style="background:#8ea2c8"></i>Night</span>
+    <span><i style="background:#38bdf8"></i>Home</span>
+    <span><i style="background:#fde68a; box-shadow:0 0 6px #fde047"></i>Sun overhead</span>
+  </div>
+</div>
+<div class="hint"><b>Drag</b> to spin the globe<br><b>Scroll</b> to zoom<br><b>Double-click</b> to return home</div>
+<div class="tip" id="tip"></div>
+
+<script src="vendor/d3.min.js"></script>
+<script src="vendor/countries-fast.js"></script>
+<script src="vendor/countries-fine.js"></script>
+<script>
+  // To add, remove or change cities, edit this list.
+  // [Label on the globe, Country, IANA time zone, latitude, longitude]
+  const CITIES = [
+    ["Tokyo", "Japan", "Asia/Tokyo", 35.68, 139.69],
+    ["Seoul", "South Korea", "Asia/Seoul", 37.57, 126.98],
+    ["Beijing", "China", "Asia/Shanghai", 39.90, 116.41],
+    ["Hong Kong", "China", "Asia/Hong_Kong", 22.32, 114.17],
+    ["Singapore", "Singapore", "Asia/Singapore", 1.35, 103.82],
+    ["Sydney", "Australia", "Australia/Sydney", -33.87, 151.21],
+    ["New Delhi", "India", "Asia/Kolkata", 28.61, 77.21],
+    ["Karachi", "Pakistan", "Asia/Karachi", 24.86, 67.01],
+    ["Dhaka", "Bangladesh", "Asia/Dhaka", 23.81, 90.41],
+    ["Dubai", "UAE", "Asia/Dubai", 25.20, 55.27],
+    ["Tehran", "Iran", "Asia/Tehran", 35.69, 51.39],
+    ["Baghdad", "Iraq", "Asia/Baghdad", 33.31, 44.36],
+    ["Riyadh", "Saudi Arabia", "Asia/Riyadh", 24.71, 46.68],
+    ["Istanbul", "Türkiye", "Europe/Istanbul", 41.01, 28.98],
+    ["Moscow", "Russia", "Europe/Moscow", 55.76, 37.62],
+    ["Berlin", "Germany", "Europe/Berlin", 52.52, 13.40],
+    ["Paris", "France", "Europe/Paris", 48.86, 2.35],
+    ["Rome", "Italy", "Europe/Rome", 41.90, 12.50],
+    ["Madrid", "Spain", "Europe/Madrid", 40.42, -3.70],
+    ["Lisbon", "Portugal", "Europe/Lisbon", 38.72, -9.14],
+    ["London", "England", "Europe/London", 51.51, -0.13],
+    ["Nairobi", "Kenya", "Africa/Nairobi", -1.29, 36.82],
+    ["Cairo", "Egypt", "Africa/Cairo", 30.04, 31.24],
+    ["Johannesburg", "South Africa", "Africa/Johannesburg", -26.20, 28.05],
+    ["Lagos", "Nigeria", "Africa/Lagos", 6.52, 3.38],
+    ["São Paulo", "Brazil", "America/Sao_Paulo", -23.55, -46.63],
+    ["Buenos Aires", "Argentina", "America/Argentina/Buenos_Aires", -34.60, -58.38],
+    ["New York · ET", "USA, Eastern Time", "America/New_York", 40.71, -74.01],
+    ["Toronto", "Canada", "America/Toronto", 43.65, -79.38],
+    ["Chicago · CT", "USA, Central Time", "America/Chicago", 41.88, -87.63],
+    ["Mexico City", "Mexico", "America/Mexico_City", 19.43, -99.13],
+    ["Denver · MT", "USA, Mountain Time", "America/Denver", 39.74, -104.99],
+    ["Los Angeles · PT", "USA, Pacific Time", "America/Los_Angeles", 34.05, -118.24],
+    ["San Francisco", "USA, California (Pacific Time)", "America/Los_Angeles", 37.77, -122.42],
+    ["Vancouver", "Canada", "America/Vancouver", 49.28, -123.12],
+    // Northern Europe, Iceland, Greenland
+    ["Oslo", "Norway", "Europe/Oslo", 59.91, 10.75],
+    ["Stockholm", "Sweden", "Europe/Stockholm", 59.33, 18.07],
+    ["Helsinki", "Finland", "Europe/Helsinki", 60.17, 24.94],
+    ["Reykjavik", "Iceland", "Atlantic/Reykjavik", 64.15, -21.94],
+    ["Nuuk", "Greenland", "America/Nuuk", 64.18, -51.72],
+    // Canada and Alaska
+    ["Anchorage", "USA, Alaska", "America/Anchorage", 61.22, -149.90],
+    ["Calgary", "Canada", "America/Edmonton", 51.05, -114.07],
+    ["Winnipeg", "Canada", "America/Winnipeg", 49.90, -97.14],
+    ["Halifax", "Canada", "America/Halifax", 44.65, -63.57],
+    // South America
+    ["Bogotá", "Colombia", "America/Bogota", 4.71, -74.07],
+    ["Caracas", "Venezuela", "America/Caracas", 10.48, -66.90],
+    ["Lima", "Peru", "America/Lima", -12.05, -77.04],
+    ["Santiago", "Chile", "America/Santiago", -33.45, -70.67],
+    // West coast of Africa
+    ["Casablanca", "Morocco", "Africa/Casablanca", 33.57, -7.59],
+    ["Dakar", "Senegal", "Africa/Dakar", 14.72, -17.47],
+    ["Accra", "Ghana", "Africa/Accra", 5.60, -0.19],
+    ["Luanda", "Angola", "Africa/Luanda", -8.84, 13.23],
+    ["Cape Town", "South Africa", "Africa/Johannesburg", -33.92, 18.42],
+    // Australia and New Zealand
+    ["Melbourne", "Australia", "Australia/Melbourne", -37.81, 144.96],
+    ["Brisbane", "Australia", "Australia/Brisbane", -27.47, 153.03],
+    ["Adelaide", "Australia", "Australia/Adelaide", -34.93, 138.60],
+    ["Perth", "Australia", "Australia/Perth", -31.95, 115.86],
+    ["Darwin", "Australia", "Australia/Darwin", -12.46, 130.84],
+    ["Auckland", "New Zealand", "Pacific/Auckland", -36.85, 174.76],
+    ["Wellington", "New Zealand", "Pacific/Auckland", -41.29, 174.78],
+    // More of the USA
+    ["Miami", "USA, Florida (Eastern Time)", "America/New_York", 25.76, -80.19],
+    ["Houston", "USA, Texas (Central Time)", "America/Chicago", 29.76, -95.37],
+    // Malaysia and Indonesia
+    ["Kuala Lumpur", "Malaysia", "Asia/Kuala_Lumpur", 3.14, 101.69],
+    ["Jakarta", "Indonesia", "Asia/Jakarta", -6.21, 106.85],
+    ["Bali", "Indonesia", "Asia/Makassar", -8.65, 115.22],
+    // Russia (Siberia and the Far East)
+    ["Yekaterinburg", "Russia", "Asia/Yekaterinburg", 56.84, 60.61],
+    ["Novosibirsk", "Russia", "Asia/Novosibirsk", 55.03, 82.92],
+    ["Irkutsk", "Russia", "Asia/Irkutsk", 52.29, 104.30],
+    ["Yakutsk", "Russia", "Asia/Yakutsk", 62.03, 129.73],
+    ["Vladivostok", "Russia", "Asia/Vladivostok", 43.12, 131.89],
+    ["Kamchatka", "Russia (Petropavlovsk-Kamchatsky)", "Asia/Kamchatka", 53.04, 158.65],
+    // More of China (all of China officially uses Beijing time)
+    ["Shanghai", "China", "Asia/Shanghai", 31.23, 121.47],
+    ["Chengdu", "China", "Asia/Shanghai", 30.57, 104.07],
+    ["Ürümqi", "China (official Beijing time)", "Asia/Shanghai", 43.83, 87.62],
+    ["Lhasa", "China (official Beijing time)", "Asia/Shanghai", 29.65, 91.17],
+    // Mongolia and Central Asia
+    ["Ulaanbaatar", "Mongolia", "Asia/Ulaanbaatar", 47.89, 106.91],
+    ["Astana", "Kazakhstan", "Asia/Almaty", 51.17, 71.45],
+    ["Tashkent", "Uzbekistan", "Asia/Tashkent", 41.30, 69.24],
+    ["Bishkek", "Kyrgyzstan", "Asia/Bishkek", 42.87, 74.59],
+    // More of Alaska
+    ["Fairbanks", "USA, Alaska", "America/Anchorage", 64.84, -147.72],
+    ["Juneau", "USA, Alaska", "America/Juneau", 58.30, -134.42],
+    // More of Canada
+    ["Montreal", "Canada", "America/Toronto", 45.50, -73.57],
+    ["Whitehorse", "Canada, Yukon", "America/Whitehorse", 60.72, -135.06],
+    ["Yellowknife", "Canada, Northwest Territories", "America/Edmonton", 62.45, -114.37],
+    ["Iqaluit", "Canada, Nunavut", "America/Iqaluit", 63.75, -68.52],
+    ["St. John’s", "Canada, Newfoundland", "America/St_Johns", 47.56, -52.71],
+  ];
+
+  // Your home city is highlighted, and the globe starts facing it. Change it to another label from the list.
+  const HOME = "New Delhi";
+
+  const RAD = Math.PI / 180;
+  const $ = id => document.getElementById(id);
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const FONT = '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+
+  // ---- Countries (detailed outlines when still, lighter ones while spinning so it stays smooth) ----
+  // Natural Earth, India's point of view: all of Jammu & Kashmir and Ladakh (incl. Aksai Chin)
+  // and Arunachal Pradesh are shown as part of India.
+  // The globe drawing needs every outline to run clockwise; flip any that run the other way.
+  for (const world of [WORLD_FAST, WORLD_FINE]) {
+    for (const f of world.countries.features) {
+      for (const poly of f.geometry.coordinates) {
+        if (d3.geoArea({ type: "Polygon", coordinates: [poly[0]] }) > 2 * Math.PI) poly[0].reverse();
+        for (let i = 1; i < poly.length; i++) {
+          if (d3.geoArea({ type: "Polygon", coordinates: [poly[i]] }) < 2 * Math.PI) poly[i].reverse();
+        }
+      }
+    }
+  }
+  // Give every shape a bounding circle so the far side of the globe can be skipped quickly.
+  const withBounds = geo => {
+    const c = d3.geoCentroid(geo);
+    let rad = 0;
+    const visit = pts => { for (const p of pts) rad = Math.max(rad, d3.geoDistance(c, p)); };
+    if (geo.type === "LineString") visit(geo.coordinates);
+    else for (const poly of geo.geometry.coordinates) visit(poly[0]);
+    return { geo, c, rad };
+  };
+  const prepare = world => ({
+    countries: world.countries.features.map(withBounds),
+    lines: ["borders", "coast"].map(k => world[k].coordinates.map(l => withBounds({ type: "LineString", coordinates: l }))),
+  });
+  const shapes = { fast: prepare(WORLD_FAST), fine: prepare(WORLD_FINE) };
+  const facing = (items, center) => items.filter(it => d3.geoDistance(it.c, center) < Math.PI / 2 + it.rad + 0.02);
+  const graticule = d3.geoGraticule10();
+
+  // ---- Cities ----
+  const cities = CITIES.map(([label, country, zone, lat, lon]) => ({
+    label, country, lat, lon,
+    home: label === HOME,
+    timeFmt: new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }),
+    dayFmt: new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short" }),
+  }));
+  const homeCity = cities.find(c => c.home) || cities[0];
+
+  // ---- Where the sun is right now ----
+  function subsolar(date) {
+    const d = date.getTime() / 86400000 - 10957.5;            // days since 1 Jan 2000, 12:00 UTC
+    const g = (357.529 + 0.98560028 * d) * RAD;
+    const q = 280.459 + 0.98564736 * d;
+    const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD;
+    const e = (23.439 - 0.00000036 * d) * RAD;
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / RAD;
+    const lat = Math.asin(Math.sin(e) * Math.sin(L)) / RAD;
+    const eot = ((q - ra) % 360 + 540) % 360 - 180;           // equation of time, in degrees
+    const utcHours = (date.getTime() % 86400000) / 3600000;
+    const lon = ((-(utcHours - 12) * 15 - eot) % 360 + 540) % 360 - 180;
+    return { lat, lon };
+  }
+
+  // ---- Canvas and globe size ----
+  const canvas = $("globe");
+  const ctx = canvas.getContext("2d");
+  const projection = d3.geoOrthographic().clipAngle(90).precision(0.4);
+  const path = d3.geoPath(projection, ctx);
+  let W = 0, H = 0, DPR = 1, zoom = 1;
+  let rotation = [-homeCity.lon, -Math.max(-35, Math.min(35, homeCity.lat)) * 0.7, 0];
+  const starCanvas = document.createElement("canvas");
+
+  function radius() { return 0.45 * Math.min(W, H) * zoom; }   // the globe fills 90% of the screen
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    starCanvas.width = canvas.width; starCanvas.height = canvas.height;
+    // A quiet star field behind the globe.
+    const s = starCanvas.getContext("2d");
+    s.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const bg = s.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.75);
+    bg.addColorStop(0, "#0c1530"); bg.addColorStop(1, "#03050b");
+    s.fillStyle = bg; s.fillRect(0, 0, W, H);
+    let seed = 4242;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const count = Math.round(W * H / 4500);
+    for (let i = 0; i < count; i++) {
+      s.globalAlpha = 0.25 + rnd() * 0.7;
+      s.fillStyle = rnd() < 0.15 ? "#fde68a" : "#e2e8f0";
+      s.beginPath(); s.arc(rnd() * W, rnd() * H, 0.4 + rnd() * rnd() * 1.4, 0, Math.PI * 2); s.fill();
+    }
+    s.globalAlpha = 1;
+    requestRender();
+  }
+
+  // ---- Day and night shading: computed from the sun's height at every point, like the flat map ----
+  const lightCanvas = document.createElement("canvas");
+  function drawLighting(cx, cy, r, sun, fast) {
+    const N = Math.round(Math.max(110, Math.min(fast ? 260 : 460, r * (fast ? 0.45 : 0.8))));
+    if (lightCanvas.width !== N) { lightCanvas.width = N; lightCanvas.height = N; }
+    const lctx = lightCanvas.getContext("2d");
+    const img = lctx.createImageData(N, N), px = img.data;
+
+    // The sun's direction in the same screen-aligned 3D frame as the globe surface.
+    const sp = projection([sun.lon, sun.lat]);
+    const center = [-rotation[0], -rotation[1]];
+    const su = (sp[0] - cx) / r, sv = (sp[1] - cy) / r, sz = Math.cos(d3.geoDistance([sun.lon, sun.lat], center));
+
+    for (let j = 0; j < N; j++) {
+      let v = (j + 0.5) / N * 2 - 1;
+      for (let i = 0; i < N; i++) {
+        let u = (i + 0.5) / N * 2 - 1, uu = u, vv = v;
+        let d2 = uu * uu + vv * vv;
+        if (d2 > 1) { const k = 1 / Math.sqrt(d2); uu *= k; vv *= k; d2 = 1; }
+        const z = Math.sqrt(1 - d2);
+        const sinAlt = uu * su + vv * sv + z * sz;
+        const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt))) / RAD;
+
+        // Daylight: warm-white, strongest where the sun is overhead; golden glow at sunrise/sunset.
+        const strength = sinAlt > 0 ? Math.pow(sinAlt, 0.75) : 0;
+        const golden = 1 - smooth(0, 9, Math.abs(alt + 1));
+        const wa = strength * 0.34, ga = golden * 0.22, da = wa + ga;
+        const dr = da > 0 ? (255 * wa + 255 * ga) / da : 0;
+        const dg = da > 0 ? (244 * wa + 150 * ga) / da : 0;
+        const db = da > 0 ? (214 * wa + 70 * ga) / da : 0;
+        // Darkness: light at dusk, deeper through twilight, deepest opposite the sun.
+        const na = Math.min(1, smooth(1.5, -2.5, alt) * 0.22 + smooth(-2.5, -18, alt) * 0.5 + smooth(-18, -75, alt) * 0.2);
+        // Night laid over day.
+        const a = na + Math.min(1, da) * (1 - na);
+        const k = (j * N + i) * 4;
+        if (a > 0) {
+          const dw = Math.min(1, da) * (1 - na);
+          px[k] = (1 * na + dr * dw) / a;
+          px[k + 1] = (2 * na + dg * dw) / a;
+          px[k + 2] = (10 * na + db * dw) / a;
+          px[k + 3] = a * 255;
+        }
+      }
+    }
+    lctx.putImageData(img, 0, 0);
+    ctx.save();
+    ctx.beginPath(); path({ type: "Sphere" }); ctx.clip();
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(lightCanvas, cx - r, cy - r, 2 * r, 2 * r);
+    ctx.restore();
+  }
+
+  // ---- Drawing helpers ----
+  function roundRect(x, y, w, h, rr) {
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+  const hits = (a, b, pad) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+
+  // ---- Draw everything ----
+  let now = new Date(), sun = subsolar(now), visibleDots = [];
+  const localDayFmt = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+
+  function render(fast) {
+    const r = radius(), cx = W / 2, cy = H / 2;
+    projection.scale(r).translate([cx, cy]).rotate(rotation);
+    const shp = fast ? shapes.fast : shapes.fine;
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.drawImage(starCanvas, 0, 0, W, H);
+
+    // Atmosphere glow around the globe.
+    const halo = ctx.createRadialGradient(cx, cy, r * 0.96, cx, cy, r * 1.16);
+    halo.addColorStop(0, "rgba(125, 211, 252, 0.38)");
+    halo.addColorStop(0.35, "rgba(56, 130, 246, 0.14)");
+    halo.addColorStop(1, "rgba(56, 130, 246, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 1.16, 0, Math.PI * 2); ctx.fill();
+
+    // Ocean.
+    const ocean = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.05, cx, cy, r);
+    ocean.addColorStop(0, "#1f3a6e"); ocean.addColorStop(1, "#0d1934");
+    ctx.fillStyle = ocean;
+    ctx.beginPath(); path({ type: "Sphere" }); ctx.fill();
+
+    // Grid lines.
+    ctx.beginPath(); path(graticule);
+    ctx.strokeStyle = "rgba(120, 155, 215, 0.10)"; ctx.lineWidth = 0.8; ctx.stroke();
+
+    // Land, country borders and coastlines (only the shapes on the side facing you).
+    const viewCenter = [-rotation[0], -rotation[1]];
+    ctx.beginPath(); path({ type: "FeatureCollection", features: facing(shp.countries, viewCenter).map(it => it.geo) });
+    ctx.fillStyle = "#364f84"; ctx.fill();
+    ctx.beginPath(); path({ type: "MultiLineString", coordinates: facing(shp.lines[0], viewCenter).map(it => it.geo.coordinates) });
+    ctx.strokeStyle = "rgba(110, 140, 205, 0.75)"; ctx.lineWidth = 0.6; ctx.stroke();
+    ctx.beginPath(); path({ type: "MultiLineString", coordinates: facing(shp.lines[1], viewCenter).map(it => it.geo.coordinates) });
+    ctx.strokeStyle = "#6382c4"; ctx.lineWidth = 0.8; ctx.stroke();
+
+    // Day / night.
+    drawLighting(cx, cy, r, sun, fast);
+
+    // Rounded 3D edge: darken towards the rim, then a thin bright outline.
+    const limb = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r);
+    limb.addColorStop(0, "rgba(2, 4, 12, 0)");
+    limb.addColorStop(0.8, "rgba(2, 4, 12, 0.12)");
+    limb.addColorStop(1, "rgba(2, 4, 12, 0.5)");
+    ctx.fillStyle = limb;
+    ctx.beginPath(); path({ type: "Sphere" }); ctx.fill();
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.35)"; ctx.lineWidth = 1.2; ctx.stroke();
+
+    const s = Math.max(0.8, Math.min(1.3, Math.min(W, H) / 900));
+    const center = [-rotation[0], -rotation[1]];
+
+    // Sun overhead marker.
+    if (d3.geoDistance([sun.lon, sun.lat], center) < Math.PI / 2 - 0.02) {
+      const [x, y] = projection([sun.lon, sun.lat]);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, 22 * s);
+      glow.addColorStop(0, "rgba(253, 230, 138, 0.9)"); glow.addColorStop(1, "rgba(253, 224, 71, 0)");
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, 22 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fde68a"; ctx.beginPath(); ctx.arc(x, y, 5.5 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.font = `700 ${8.5 * s}px ${FONT}`; ctx.letterSpacing = `${1.1 * s}px`; ctx.textAlign = "center";
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(7, 11, 20, 0.85)"; ctx.lineJoin = "round";
+      ctx.strokeText("SUN OVERHEAD", x, y + 22 * s); ctx.fillStyle = "#fde68a"; ctx.fillText("SUN OVERHEAD", x, y + 22 * s);
+      ctx.textAlign = "left"; ctx.letterSpacing = "0px";
+    }
+
+    // Cities: dots on the side facing you, labels where there is room (nearest the middle first).
+    const today = localDayFmt.format(now);
+    const vis = [];
+    for (const c of cities) {
+      const dist = d3.geoDistance([c.lon, c.lat], center);
+      if (dist >= Math.PI / 2 - 0.01) continue;
+      const [x, y] = projection([c.lon, c.lat]);
+      const sinAlt = Math.sin(c.lat * RAD) * Math.sin(sun.lat * RAD)
+        + Math.cos(c.lat * RAD) * Math.cos(sun.lat * RAD) * Math.cos((c.lon - sun.lon) * RAD);
+      vis.push({ c, x, y, depth: Math.cos(dist), isDay: sinAlt > Math.sin(-0.833 * RAD) });
+    }
+    visibleDots = vis;
+
+    const placed = vis.map(v => ({ x: v.x - 4 * s, y: v.y - 4 * s, w: 8 * s, h: 8 * s, dot: v }));
+    const order = vis.slice().sort((a, b) => (b.c.home - a.c.home) || (b.depth - a.depth));
+    const chipH = 30 * s, padX = 6 * s, gap = 7 * s;
+    const nameFont = `600 ${8.6 * s}px ${FONT}`, timeFont = `700 ${13.5 * s}px ${FONT}`;
+    const labels = [];
+    for (const v of order) {
+      if (v.depth < 0.2 && !v.c.home) continue;               // too close to the edge to read
+      const day = v.c.dayFmt.format(now);
+      const name = v.c.label.toUpperCase(), tag = day === today ? "" : " · " + day.toUpperCase();
+      const time = v.c.timeFmt.format(now);
+      ctx.font = nameFont; ctx.letterSpacing = `${0.8 * s}px`;
+      const nw = ctx.measureText(name + tag).width;
+      ctx.font = timeFont; ctx.letterSpacing = "0px";
+      const tw = ctx.measureText(time).width;
+      const w = Math.ceil(Math.max(nw, tw)) + padX * 2, h = chipH;
+      const { x, y } = v, g2 = gap * 0.7;
+      const cands = [
+        [x + gap, y - h / 2], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h], [x - w / 2, y + gap],
+        [x + g2, y - g2 - h], [x + g2, y + g2], [x - g2 - w, y - g2 - h], [x - g2 - w, y + g2],
+      ];
+      for (const [bx, by] of cands) {
+        const box = { x: bx, y: by, w, h };
+        if (bx < 4 || by < 4 || bx + w > W - 4 || by + h > H - 4) continue;
+        if (placed.some(p => p.dot !== v && hits(box, p, 3 * s))) continue;
+        placed.push(box);
+        labels.push({ v, box, name, tag, time });
+        break;
+      }
+    }
+
+    // Dots.
+    for (const v of vis) {
+      const fade = smooth(0.0, 0.25, v.depth);
+      ctx.globalAlpha = fade;
+      ctx.beginPath(); ctx.arc(v.x, v.y, (v.c.home ? 4.6 : 3.6) * s, 0, Math.PI * 2);
+      if (v.c.home) { ctx.fillStyle = "#38bdf8"; ctx.shadowColor = "rgba(56, 189, 248, 0.95)"; ctx.shadowBlur = 8; }
+      else if (v.isDay) { ctx.fillStyle = "#fbbf24"; ctx.shadowColor = "rgba(251, 191, 36, 0.9)"; ctx.shadowBlur = 6; }
+      else { ctx.fillStyle = "#8ea2c8"; ctx.shadowBlur = 0; }
+      ctx.fill(); ctx.shadowBlur = 0;
+      ctx.lineWidth = v.c.home ? 1.4 : 1.2; ctx.strokeStyle = v.c.home ? "#e0f2fe" : "#070b14"; ctx.stroke();
+    }
+
+    // Labels.
+    for (const { v, box, name, tag, time } of labels) {
+      ctx.globalAlpha = smooth(0.15, 0.4, v.depth) || (v.c.home ? 1 : 0);
+      roundRect(box.x, box.y, box.w, box.h, 5 * s);
+      ctx.fillStyle = v.c.home ? "rgba(8, 47, 73, 0.95)" : "rgba(11, 17, 30, 0.9)"; ctx.fill();
+      ctx.lineWidth = v.c.home ? 1.6 : 1;
+      ctx.strokeStyle = v.c.home ? "#38bdf8" : v.isDay ? "rgba(251, 191, 36, 0.4)" : "#2b3852"; ctx.stroke();
+      ctx.font = nameFont; ctx.letterSpacing = `${0.8 * s}px`;
+      ctx.fillStyle = v.c.home ? "#7dd3fc" : "#8b98b0";
+      ctx.fillText(name, box.x + padX, box.y + 11.5 * s);
+      if (tag) { ctx.fillStyle = "#7dd3fc"; ctx.fillText(tag, box.x + padX + ctx.measureText(name).width, box.y + 11.5 * s); }
+      ctx.font = timeFont; ctx.letterSpacing = "0px";
+      ctx.fillStyle = v.c.home ? "#7dd3fc" : v.isDay ? "#f1f5fb" : "#4ade80";
+      ctx.fillText(time, box.x + padX, box.y + 25 * s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- Redraw only when something changed ----
+  let pending = false, pendingFast = false, fineTimer = 0;
+  function requestRender(fast = false) {
+    pendingFast = pending ? (pendingFast && fast) : fast;
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      render(pendingFast);
+      clearTimeout(fineTimer);
+      if (pendingFast) fineTimer = setTimeout(() => requestRender(false), 180);   // sharpen once it stops
+    });
+  }
+
+  // ---- Spin with the mouse (or finger), with a little momentum ----
+  let dragging = false, last = null, vel = [0, 0], spinFrame = 0, flyFrame = 0;
+  const degPerPx = () => 57.3 / radius();
+  const stopMotion = () => { cancelAnimationFrame(spinFrame); cancelAnimationFrame(flyFrame); };
+
+  canvas.addEventListener("pointerdown", e => {
+    stopMotion();
+    dragging = true; last = { x: e.clientX, y: e.clientY, t: performance.now() }; vel = [0, 0];
+    canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging");
+    $("tip").style.display = "none";
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (!dragging) { hover(e); return; }
+    const t = performance.now(), dt = Math.max(1, t - last.t);
+    const dx = e.clientX - last.x, dy = e.clientY - last.y, k = degPerPx();
+    rotation[0] += dx * k;
+    rotation[1] = Math.max(-85, Math.min(85, rotation[1] - dy * k));
+    vel = [0.7 * (dx * k / dt) + 0.3 * vel[0], 0.7 * (-dy * k / dt) + 0.3 * vel[1]];
+    last = { x: e.clientX, y: e.clientY, t };
+    requestRender(true);
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false; canvas.classList.remove("dragging");
+    if (performance.now() - last.t > 80) vel = [0, 0];        // released after holding still: no spin
+    let prev = performance.now();
+    const step = t => {
+      const dt = Math.min(50, t - prev); prev = t;
+      rotation[0] += vel[0] * dt;
+      rotation[1] = Math.max(-85, Math.min(85, rotation[1] + vel[1] * dt));
+      const decay = Math.exp(-dt / 420);
+      vel = [vel[0] * decay, vel[1] * decay];
+      if (Math.hypot(vel[0], vel[1]) > 0.003) { requestRender(true); spinFrame = requestAnimationFrame(step); }
+      else requestRender(false);
+    };
+    spinFrame = requestAnimationFrame(step);
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("pointerleave", () => { if (!dragging) $("tip").style.display = "none"; });
+
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    zoom = Math.max(0.6, Math.min(4, zoom * Math.exp(-e.deltaY * 0.0012)));
+    requestRender(true);
+  }, { passive: false });
+
+  // Double-click: fly back to face your home city.
+  canvas.addEventListener("dblclick", () => {
+    stopMotion();
+    const from = rotation.slice(), to = [-homeCity.lon, -Math.max(-35, Math.min(35, homeCity.lat)) * 0.7, 0];
+    to[0] = from[0] + ((((to[0] - from[0]) % 360) + 540) % 360 - 180);   // take the short way round
+    const z0 = zoom, start = performance.now();
+    const step = t => {
+      const p = Math.min(1, (t - start) / 900), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      rotation = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e, 0];
+      zoom = z0 + (1 - z0) * e;
+      requestRender(p < 1);
+      if (p < 1) flyFrame = requestAnimationFrame(step);
+    };
+    flyFrame = requestAnimationFrame(step);
+  });
+
+  // ---- Hover: city details, or the country name ----
+  let hoverFrame = 0;
+  function hover(e) {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => {
+      const tip = $("tip"), x = e.clientX, y = e.clientY;
+      const r = radius();
+      let html = "";
+      const near = visibleDots.reduce((best, v) => {
+        const d = Math.hypot(v.x - x, v.y - y);
+        return d < 10 && (!best || d < best.d) ? { v, d } : best;
+      }, null);
+      if (near) {
+        const c = near.v.c;
+        html = `<b>${c.label.split(" · ")[0]}</b> <small>${c.country}</small><br>${c.timeFmt.format(now)} · ${c.dayFmt.format(now)} · ${near.v.isDay ? "daytime" : "night-time"}`;
+      } else if (Math.hypot(x - W / 2, y - H / 2) < r) {
+        const ll = projection.invert([x, y]);
+        const f = ll && shapes.fast.countries.find(it => d3.geoDistance(it.c, ll) <= it.rad && d3.geoContains(it.geo, ll));
+        if (f) html = `<b>${f.geo.properties.name}</b>`;
+      }
+      if (html) { tip.innerHTML = html; tip.style.left = x + "px"; tip.style.top = y + "px"; tip.style.display = "block"; }
+      else tip.style.display = "none";
+    });
+  }
+
+  // ---- Clock ----
+  const localTimeFmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
+  const localDateFmt = new Intl.DateTimeFormat("en-US", { weekday: "long", day: "numeric", month: "long" });
+  let lastMinute = -1;
+  function tick() {
+    now = new Date();
+    $("localTime").textContent = localTimeFmt.format(now);
+    const minute = Math.floor(now.getTime() / 60000);
+    if (minute !== lastMinute) {
+      lastMinute = minute;
+      $("localDate").textContent = "Your time · " + localDateFmt.format(now);
+      sun = subsolar(now);
+      if (!dragging) requestRender(false);
+    }
+  }
+
+  window.addEventListener("resize", resize);
+  tick();
+  resize();
+  (function schedule() {
+    setTimeout(() => { tick(); schedule(); }, 1000 - (Date.now() % 1000));
+  })();
+</script>
+</body>
+</html>

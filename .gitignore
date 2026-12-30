@@ -1,0 +1,33 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Dependencies and virtual environments (none needed today, kept for future tooling)
+node_modules/
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Build and cache output
+dist/
+build/
+.cache/
+
+# Raw map data used by tools/build_countries.py (large; download it again instead of committing it)
+*.geojson
+*.shp
+*.shx
+*.dbf
+*.prj
+*.zip
+data/raw/
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
